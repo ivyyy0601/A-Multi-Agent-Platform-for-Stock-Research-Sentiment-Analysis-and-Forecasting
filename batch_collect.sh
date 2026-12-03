@@ -1,7 +1,9 @@
 #!/bin/bash
-# Collect Anthropic Batch results, then retrain ML models.
-# Scheduled ~4 hours after daily_update.sh (e.g. 9PM).
+# Collect Anthropic Batch results, then retrain ML models and cache forecasts.
+# Scheduled ~7 hours after daily_update.sh (cron: 05:05 UTC).
 # If batch not done yet, retries every 30 min up to 3 times.
+# Training and forecasting run even if collecting fails, so the Detail page
+# keeps getting fresh price-based forecasts when the Claude step is down.
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 cd "$ROOT"
@@ -38,6 +40,7 @@ LOG_FILE="$LOG_DIR/collect_$(date +%Y%m%d).log"
 echo "=== $(date) ===" >> "$LOG_FILE"
 RUN_ID=$("$MAIN_PYTHON" -m backend.automation.status start --pipeline batch_collect --step check_batch --message "Checking batch status")
 
+COLLECT_ERROR=0
 MAX_RETRIES=3
 RETRY_INTERVAL=1800  # 30 minutes
 
@@ -45,8 +48,9 @@ for i in $(seq 1 $MAX_RETRIES); do
     echo "[attempt $i/$MAX_RETRIES] Checking batch status..." >> "$LOG_FILE"
     "$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step check_batch --message "Checking batch status (attempt $i/$MAX_RETRIES)" >/dev/null
 
-    # Run batch_collect — exits cleanly if still in_progress
-    OUTPUT=$("$MAIN_PYTHON" -m backend.batch_collect 2>&1)
+    # Run batch_collect — exits cleanly if still in_progress. A failure here
+    # (API outage, no credit) must not stop training below.
+    OUTPUT=$("$MAIN_PYTHON" -m backend.batch_collect 2>&1) || COLLECT_ERROR=1
     echo "$OUTPUT" >> "$LOG_FILE"
 
     if echo "$OUTPUT" | grep -q "All batch jobs already collected\|Batch completed"; then
@@ -63,27 +67,30 @@ for i in $(seq 1 $MAX_RETRIES); do
     fi
 done
 
-# Check if collect actually succeeded before training
+# Did today's batch get collected? Only used for the status message.
 if "$MAIN_PYTHON" -c "
 from backend.database import get_conn
 conn = get_conn()
 job = conn.execute(\"SELECT status FROM batch_jobs ORDER BY created_at DESC LIMIT 1\").fetchone()
 conn.close()
 exit(0 if job and job['status'] == 'collected' else 1)
-" 2>/dev/null; then
-    echo "[ML] Retraining XGBoost models..." >> "$LOG_FILE"
-    "$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step train_detail --message "Training detail models" >/dev/null
-    "$MAIN_PYTHON" -m backend.ml.train >> "$LOG_FILE" 2>&1
-    echo "[ML] Training complete." >> "$LOG_FILE"
-
-    echo "[ML] Generating cached detail forecasts..." >> "$LOG_FILE"
-    "$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step cache_detail_forecast --message "Caching detail forecasts" >/dev/null
-    "$MAIN_PYTHON" -m backend.ml.daily_forecast >> "$LOG_FILE" 2>&1
-    echo "[ML] Detail forecast cache complete." >> "$LOG_FILE"
-    "$MAIN_PYTHON" -m backend.automation.status finish --run-id "$RUN_ID" --message "Batch collect and model training completed" >/dev/null
+" 2>/dev/null && [ "$COLLECT_ERROR" -eq 0 ]; then
+    COLLECT_NOTE="news labels collected"
 else
-    echo "[ML] Skipping training — batch not yet collected." >> "$LOG_FILE"
-    "$MAIN_PYTHON" -m backend.automation.status finish --run-id "$RUN_ID" --message "Batch not collected yet; training skipped" >/dev/null
+    COLLECT_NOTE="news labels NOT collected (see log)"
+    echo "[WARN] Batch not collected; training on existing labels." >> "$LOG_FILE"
 fi
+
+echo "[ML] Retraining detail models..." >> "$LOG_FILE"
+"$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step train_detail --message "Training detail models" >/dev/null
+"$MAIN_PYTHON" -m backend.ml.train >> "$LOG_FILE" 2>&1
+echo "[ML] Training complete." >> "$LOG_FILE"
+
+echo "[ML] Generating cached detail forecasts..." >> "$LOG_FILE"
+"$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step cache_detail_forecast --message "Caching detail forecasts" >/dev/null
+"$MAIN_PYTHON" -m backend.ml.daily_forecast >> "$LOG_FILE" 2>&1
+echo "[ML] Detail forecast cache complete." >> "$LOG_FILE"
+
+"$MAIN_PYTHON" -m backend.automation.status finish --run-id "$RUN_ID" --message "Models retrained and forecasts cached; ${COLLECT_NOTE}" >/dev/null
 
 echo "=== Done $(date) ===" >> "$LOG_FILE"

@@ -176,7 +176,17 @@ def main():
         batch_id = sys.argv[1]
 
     print(f"Checking batch: {batch_id}")
-    status = check_status(batch_id)
+    try:
+        status = check_status(batch_id)
+    except anthropic.NotFoundError:
+        # Anthropic deletes batch results after 29 days. Retire the job so the
+        # next run doesn't keep picking it as the "latest pending" batch.
+        conn = get_conn()
+        conn.execute("UPDATE batch_jobs SET status = 'expired' WHERE batch_id = ?", (batch_id,))
+        conn.commit()
+        conn.close()
+        print(f"\nBatch {batch_id} no longer exists on Anthropic; marked expired.")
+        return
     print(f"Status: {status['status']}")
     print(f"  Succeeded: {status['succeeded']}")
     print(f"  Processing: {status['processing']}")
