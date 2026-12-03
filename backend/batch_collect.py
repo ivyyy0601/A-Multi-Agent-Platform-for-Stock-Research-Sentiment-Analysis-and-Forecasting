@@ -148,45 +148,20 @@ def collect_results(batch_id: str) -> dict:
     return stats
 
 
-def main():
-    if len(sys.argv) < 2:
-        # Auto-find the latest uncollected batch job
-        conn = get_conn()
-        jobs = conn.execute("SELECT * FROM batch_jobs ORDER BY created_at DESC").fetchall()
-        conn.close()
-        if not jobs:
-            print("No batch jobs found. Run batch_submit first.")
-            return
-        print("Existing batch jobs:")
-        for j in jobs:
-            print(f"  {j['batch_id']}  status={j['status']}  total={j['total']}  created={j['created_at']}")
-
-        # Pick latest uncollected
-        conn = get_conn()
-        job = conn.execute(
-            "SELECT batch_id FROM batch_jobs WHERE status NOT IN ('collected', 'expired') ORDER BY created_at DESC LIMIT 1"
-        ).fetchone()
-        conn.close()
-        if not job:
-            print("\nAll batch jobs already collected.")
-            return
-        batch_id = job["batch_id"]
-        print(f"\nAuto-selected latest pending batch: {batch_id}")
-    else:
-        batch_id = sys.argv[1]
-
-    print(f"Checking batch: {batch_id}")
+def process_batch(batch_id: str) -> str:
+    """Check one batch and collect it if finished. Returns its resulting state."""
+    print(f"\nChecking batch: {batch_id}")
     try:
         status = check_status(batch_id)
     except anthropic.NotFoundError:
-        # Anthropic deletes batch results after 29 days. Retire the job so the
-        # next run doesn't keep picking it as the "latest pending" batch.
+        # Anthropic deletes batch results after 29 days. Retire the job so later
+        # runs stop asking for it.
         conn = get_conn()
         conn.execute("UPDATE batch_jobs SET status = 'expired' WHERE batch_id = ?", (batch_id,))
         conn.commit()
         conn.close()
-        print(f"\nBatch {batch_id} no longer exists on Anthropic; marked expired.")
-        return
+        print(f"Batch {batch_id} no longer exists on Anthropic; marked expired.")
+        return "expired"
     print(f"Status: {status['status']}")
     print(f"  Succeeded: {status['succeeded']}")
     print(f"  Processing: {status['processing']}")
@@ -200,21 +175,50 @@ def main():
         print(f"Relevant:   {stats['relevant']}")
         print(f"Irrelevant: {stats['irrelevant']}")
         print(f"Errors:     {stats['errors']}")
-
-        print("\n=== Running FinBERT on recent neutral articles ===")
-        try:
-            from backend.finbert_reclassify_recent import reclassify_recent
-            reclassify_recent(days=4)
-        except ModuleNotFoundError as e:
-            if e.name == "transformers":
-                print("Skipping FinBERT re-check: `transformers` is not installed in this .venv.")
-                print("Install it with: .venv/bin/pip install transformers torch")
-            else:
-                raise
-    elif status["status"] == "in_progress":
+        return "collected"
+    if status["status"] == "in_progress":
         print("\nBatch still processing. Run this command again later.")
+        return "processing"
+    print(f"\nBatch status: {status['status']}")
+    return status["status"]
+
+
+def run_finbert_recheck():
+    print("\n=== Running FinBERT on recent neutral articles ===")
+    try:
+        from backend.finbert_reclassify_recent import reclassify_recent
+        reclassify_recent(days=4)
+    except ModuleNotFoundError as e:
+        if e.name == "transformers":
+            print("Skipping FinBERT re-check: `transformers` is not installed in this .venv.")
+            print("Install it with: .venv/bin/pip install transformers torch")
+        else:
+            raise
+
+
+def main():
+    if len(sys.argv) >= 2:
+        batch_ids = [sys.argv[1]]
     else:
-        print(f"\nBatch status: {status['status']}")
+        # Every uncollected batch, oldest first. Taking only the newest one let
+        # older batches (e.g. a backfill) sit until Anthropic deleted them.
+        conn = get_conn()
+        jobs = conn.execute(
+            "SELECT batch_id, status, total, created_at FROM batch_jobs "
+            "WHERE status NOT IN ('collected', 'expired') ORDER BY created_at ASC"
+        ).fetchall()
+        conn.close()
+        if not jobs:
+            print("All batch jobs already collected.")
+            return
+        print("Uncollected batch jobs:")
+        for j in jobs:
+            print(f"  {j['batch_id']}  status={j['status']}  total={j['total']}  created={j['created_at']}")
+        batch_ids = [j["batch_id"] for j in jobs]
+
+    results = [process_batch(batch_id) for batch_id in batch_ids]
+    if "collected" in results:
+        run_finbert_recheck()
 
 
 if __name__ == "__main__":
