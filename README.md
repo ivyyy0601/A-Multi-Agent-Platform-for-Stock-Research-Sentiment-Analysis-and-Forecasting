@@ -2,15 +2,34 @@
 
 IvyTrader is an automated stock research platform that combines market data, news, social sentiment, machine learning forecasting, LLM-based interpretation, and multi-agent decision workflows in one system.
 
-The platform is organized into several layers:
+The platform is organized into six pages, each with its own URL:
 
-- `Detail` and `Social` as the two forecasting pipelines
-- `Sentiment` as the visualization layer for sentiment data
-- `Analysis` as the LLM-based interpretation layer
-- `Team` as the multi-agent discussion and decision layer
-- `Ops` as the automation and control layer
+| Page | URL | Role |
+|---|---|---|
+| `Overall` | `/overall` | market terminal: dashboard, charting, fundamentals, screener, calendars, watchlist, research library |
+| `Analysis` | `/analysis` | LLM-based interpretation layer, with RAG search over past news and analyses |
+| `Sentiment` | `/sentiment` | visualization of cross-platform sentiment data |
+| `Team` | `/team` | multi-agent discussion and decision layer |
+| `Detail` | `/detail?symbol=AAPL` | news-driven forecasting for 105 tracked tickers |
+| `Ops` | `/ops` | automation status and control |
+
+The project builds on three open-source projects; see [Credits](#credits) for what comes from each and what was added here.
 
 Rather than acting as a single black-box prediction tool, IvyTrader is designed as a full research and decision-support system that connects data collection, model training, analysis, and automated workflows.
+
+---
+
+## 0. Market Terminal (Overall Page)
+
+`Overall` is the landing page. It covers the whole US market, not only the 105 tickers tracked by the forecasting pipeline.
+
+- **Dashboard**: indices, sectors and market movers
+- **Charting**: interactive candlestick charts with watchlist shortcuts
+- **Data**: a per-ticker tear sheet (quote, financials, valuation, analysts, peers, sentiment, news)
+- **Screener**: filter US-listed stocks by sector, market cap and other fields (OpenBB, with a direct yfinance fallback)
+- **Calendar**: earnings, dividends and IPOs (OpenBB, with a Nasdaq fallback)
+- **Watchlist** and **Library**: saved tickers and saved AI research reports
+- **AI sidebar** and **IC memo**: ask questions about the current ticker, or draft an investment-committee style memo
 
 ---
 
@@ -49,6 +68,9 @@ From this page, the user gets:
 - a multi-perspective discussion process
 - diverse reasoning styles for the same asset
 - a structured, consensus-driven final decision report
+- the last result kept in the browser, with PDF download
+
+The agent workflow is built on [TradingAgents](https://github.com/TauricResearch/TradingAgents); IvyTrader adds the web page, async task runner, and tools that feed its own model outputs and news labels to the agents.
 
 ---
 
@@ -67,6 +89,13 @@ The LLM then combines these inputs into a more complete analysis report.
 
 This page can also be adapted for different companies by incorporating company-specific context and personalized strategy logic, making the final analysis more flexible and easier to interpret.
 
+The agent can also search a local **RAG vector store** (ChromaDB, all-MiniLM-L6-v2 embeddings run locally) that holds:
+
+- about 150K labeled news items for the 30 most-covered tickers, each with the stock's actual next-day return
+- past analysis reports and saved research memos
+
+so it can answer questions like "what happened the last few times NVDA had news like this?". The store is built with `backend_analysis/build_rag.py` and topped up every night.
+
 On this page, the user can:
 
 - review integrated stock analysis
@@ -83,9 +112,7 @@ From this page, the user gets:
 
 ## 3. Forecast Pages
 
-The platform includes two forecasting pipelines with different data sources, modeling approaches, and perspectives.
-
-They do not rely on the same input data, and they are designed to capture different market signals. Their forecasting performance is still under active improvement.
+The `Detail` page is the forecasting page. (An earlier sentiment-only `Social` forecasting page has been retired.) Read its numbers with the caveats in [Model Performance](#83-model-performance).
 
 ### 3.1 Detail Page
 ![Detail Page](./pic/picture3.png)
@@ -114,7 +141,7 @@ This page focuses more on event-driven analysis. It combines market data and new
   Click a single day to inspect that day’s news, or select multiple days to review the full information flow during a specific period.
 
 - **Find similar events**  
-  The system retrieves historical periods with similar news patterns and shows what happened to the stock afterward.  
+  The system retrieves historical days with similar conditions and shows what happened to the stock afterward. Days are first matched on 10 numeric features (sentiment, returns, RSI, volatility…), then the top 40 are re-ranked by how similar that day's news text is (sentence embeddings): 0.65 × numeric + 0.35 × text.  
   ![Similar Events](./pic/picture4.png)
 
 - **Ask AI to explain price moves**  
@@ -122,7 +149,7 @@ This page focuses more on event-driven analysis. It combines market data and new
   ![Ask AI](./pic/picture5.png)
 
 - **Predict trends**  
-  Based on recent news events, sentiment, and technical signals, the model predicts short-term price direction.  
+  Based on recent news events, sentiment, and technical signals, the model predicts price direction over 1, 7 and 14 days. A reliability note under each forecast says whether the model beat a naive baseline on held-out data.  
   ![Forecast](./pic/pictur6.png)
 
 - **AI Deep Analysis**  
@@ -146,55 +173,6 @@ This page focuses more on event-driven analysis. It combines market data and new
 - top drivers behind the prediction
 - similar historical periods and what happened afterward
 - key impact news and AI-generated explanations
-
-### 3.2 Social Page
-![Social Page](./pic/picture7.png)
-
-The `Social` page is the sentiment-driven forecasting page.
-
-It uses:
-
-- aggregated sentiment data from News, Reddit, and Twitter
-- buzz and bullishness signals across platforms
-- technical indicators
-- machine learning forecasts
-- similarity-based historical matching
-
-This page focuses more on market mood and sentiment structure rather than individual events.
-
-#### Main Features
-
-- **Cross-platform sentiment visualization**  
-  View how sentiment score, buzz, and bullish ratio change over time across News, Reddit, and Twitter.
-
-- **Short-term sentiment-driven forecast**  
-  The system uses aggregated platform signals together with technical features to generate a short-term directional forecast.
-
-- **Signal Breakdown**  
-  See how the final signal is formed from the machine learning model, historical similarity, and combined decision logic.
-
-- **Top Drivers**  
-  Inspect which sentiment or technical features are pushing the result most strongly.
-
-- **Similar Days**  
-  Discover historical days with similar sentiment setups and review what happened afterward.
-
-#### On this page, the user can:
-
-- choose a ticker
-- inspect sentiment trends over time
-- compare News, Reddit, and Twitter signals
-- switch between sentiment, buzz, and bullishness views
-- review the forecast and confidence
-- inspect top drivers and similar days
-
-#### From this page, the user gets:
-
-- platform-level sentiment comparison
-- sentiment, buzz, and bullishness trends over time
-- a short-term forecast with confidence
-- the main drivers behind the signal
-- similar historical sentiment setups and their outcomes
 
 ---
 
@@ -294,12 +272,7 @@ These processed outputs support the forecasting pages, the analysis workflow, an
 
 ## 6. Model Training
 
-The platform includes two primary forecasting pipelines:
-
-- a news-driven forecasting pipeline for the `Detail` page
-- a sentiment-driven forecasting pipeline for the `Social` page
-
-Both pipelines are trained on structured daily ticker-level data, but they differ in input emphasis, modeling logic, and forecast interpretation.
+The forecasting pipeline behind the `Detail` page is trained on structured daily ticker-level data.
 
 ### 6.1 Detail Forecasting Pipeline
 
@@ -316,36 +289,9 @@ It is trained on features built from:
 
 This pipeline focuses on how company-specific news and recent market context may influence short-term direction. It combines structured news features with technical features and uses machine learning to generate short-term forecasts, while also referencing similar historical periods for interpretability.
 
-### 6.2 Social Forecasting Pipeline
+For each ticker and each horizon (1, 7, 14 days) it compares logistic regression, random forest and XGBoost across three feature sets (base, + market context, + candlestick patterns), scored with time-series cross-validation and a final held-out period, and keeps the best one: 105 tickers × 3 horizons = 315 models, retrained nightly.
 
-The `Social` pipeline is designed to capture sentiment-driven short-term movement.
-
-It is trained on features built from:
-
-- aggregated sentiment from News, Reddit, and Twitter
-- buzz and bullish/bearish platform signals
-- rolling sentiment and momentum features
-- technical indicators
-- historical similarity information
-
-During development, this pipeline was iteratively refined through:
-
-- model comparison across different ML approaches
-- parameter tuning
-- feature selection and feature engineering
-- confidence calibration
-- similarity-based signal refinement
-- threshold and signal-quality filtering
-
-Rather than relying purely on one raw model output, the final signal is designed as a structured combination of:
-
-- trained machine learning outputs
-- historical similarity analysis
-- confidence-based filtering
-
-This allows the forecasting layer to remain both practical and interpretable.
-
-### 6.3 Training Workflow
+### 6.2 Training Workflow
 
 The model-training workflow follows a standard production-style sequence:
 
@@ -358,7 +304,7 @@ The model-training workflow follows a standard production-style sequence:
 
 This workflow is continuously refined as the project evolves, especially in areas such as signal quality, feature robustness, and model reliability.
 
-### 6.4 Role in the Full System
+### 6.3 Role in the Full System
 
 The forecasting models are not isolated components. Their outputs feed directly into higher-level layers of the platform, including:
 
@@ -375,6 +321,15 @@ As a result, model training is treated not only as a standalone prediction task,
 The platform includes an automated workflow for keeping data, models, and forecasts up to date.
 
 This automation layer supports the full system by continuously refreshing inputs and regenerating outputs used across forecasting, analysis, and multi-agent decision pages.
+
+Two cron jobs run on the server (times in UTC; US market closes 21:00 UTC in winter):
+
+| Job | Time (UTC) | What it does |
+|---|---|---|
+| `daily_update.sh` | 22:02 | fetch prices and news after the close, align news to trading days, submit the day's articles to the Claude Batch API |
+| `batch_collect.sh` | 05:05 | collect the batch labels, retrain all models, cache forecasts, refresh the RAG index |
+
+If labeling fails (API outage, no credit), training and forecasting still run on the labels already stored.
 
 ### 7.1 Daily Update
 
@@ -471,9 +426,17 @@ As a result, the automation pipeline sometimes needs fallback logic, delayed upd
 
 The forecasting layer is still under active improvement.
 
-At the current stage:
+Averaged over the 105 tickers, held-out accuracy is close to coin-flip and below a naive baseline that always guesses the more common direction:
 
-- model accuracy is not yet consistently strong across all setups
+| Horizon | Model | Baseline |
+|---|---|---|
+| 1 day | 50.8% | 54.0% |
+| 7 days | 49.8% | 59.3% |
+| 14 days | 48.3% | 63.9% |
+
+(Models retrained 2026-12-03.) Only 10–15 tickers per horizon beat the baseline by 2 points or more, and the page shows this per forecast. At the current stage:
+
+- the models have not shown a usable edge over the baseline
 - short-term prediction remains difficult, especially at the daily horizon
 - signal quality varies across tickers, dates, and market regimes
 - some model outputs are more useful as research signals than as standalone trading signals
@@ -495,3 +458,21 @@ Future development will focus on four main directions:
 
 - **improving automation and alerting**  
   enhance the automation workflow with better monitoring, failure handling, and alerting for data updates, training runs, and forecast generation
+
+- **validating similar days**  
+  back-test the similar-days signal and learn the numeric/text weighting instead of the current fixed 0.65 / 0.35
+
+---
+
+## Credits
+
+IvyTrader combines three open-source projects with original work.
+
+| Part | Origin | Added in IvyTrader |
+|---|---|---|
+| `Detail` page core: news pipeline, Claude batch labeling, feature building, ML training, similar days (`backend/`, Detail frontend) | [PokieTicker](./LICENSE) (MIT, © 2025 PokieTicker) | per-ticker model selection (LR / RF / XGBoost × feature sets, time-series CV) in the nightly pipeline, 7- and 14-day horizons, cached forecasts, text re-ranking for similar days, FinBERT re-check, cron automation with Ops status and failure handling |
+| `Analysis` backend and page (`backend_analysis/`) | [daily_stock_analysis](https://github.com/ZhuLinsen/daily_stock_analysis) | RAG store and tool, tools that expose IvyTrader's own forecasts and news labels to the agent, three custom strategies, news and Reddit crawlers |
+| `Team` agent workflow | [TradingAgents](https://github.com/TauricResearch/TradingAgents) (Apache-2.0) | web page, async runner, IvyTrader data tools, PDF export |
+| `Overall`, `Sentiment`, `Ops` pages, URL routing, deployment | original | — |
+
+Each upstream project keeps its own license.
