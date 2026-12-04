@@ -548,6 +548,9 @@ function ForecastSection({
         </div>
       )}
 
+      {/* How much to trust the number above */}
+      {combined && <ReliabilityNote pred={primary} />}
+
       {/* Structured analysis bullets */}
       {conclusionBullets.length > 0 && (
         <div className="fc-analysis">
@@ -719,6 +722,34 @@ function ForecastSection({
         </div>
       )}
 
+    </div>
+  );
+}
+
+// Held-out accuracy minus "always guess the more common direction".
+// Below ~2pp the model has shown no usable edge.
+const RELIABLE_EDGE = 0.02;
+
+function ReliabilityNote({ pred }: { pred: HorizonPrediction | undefined }) {
+  const acc = pred?.model_accuracy;
+  const base = pred?.baseline_accuracy;
+  const hasAccuracy = acc != null && base != null;
+  const edge = hasAccuracy ? acc! - base! : null;
+  const reliable = edge != null && edge >= RELIABLE_EDGE;
+
+  return (
+    <div className={`fc-reliability ${reliable ? 'ok' : 'low'}`}>
+      <span className="fc-reliability-badge">
+        {reliable ? 'Moderate reliability' : 'Low reliability'}
+      </span>
+      <span className="fc-reliability-text">
+        {hasAccuracy
+          ? reliable
+            ? `On held-out history the ML model was right ${(acc! * 100).toFixed(1)}% of the time, ${(edge! * 100).toFixed(1)}pp better than always guessing the more common direction (${(base! * 100).toFixed(1)}%).`
+            : `On held-out history the ML model was right ${(acc! * 100).toFixed(1)}% of the time, no better than always guessing the more common direction (${(base! * 100).toFixed(1)}%). Read this as context, not a trading signal.`
+          : 'No held-out accuracy is available for this horizon, so this signal is unverified.'}
+        {' '}The similar-days part has not been back-tested. Not investment advice.
+      </span>
     </div>
   );
 }
