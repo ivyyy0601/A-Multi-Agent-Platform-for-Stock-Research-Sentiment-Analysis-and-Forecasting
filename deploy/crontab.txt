@@ -1,0 +1,7 @@
+SHELL=/bin/bash
+# Times are UTC: this cron ignores CRON_TZ.
+# 22:02 UTC = 17:02 ET in winter / 18:02 ET in summer — after the 16:00 ET close,
+# so update_recent can use the 16:15+ provisional bar if Polygon's daily bar lags.
+2 22 * * * cd /opt/ivytrader && /bin/bash /opt/ivytrader/daily_update.sh
+# 05:05 UTC: ~7h later, collect the Claude batch, retrain models, cache forecasts.
+5 5 * * * cd /opt/ivytrader && /bin/bash /opt/ivytrader/batch_collect.sh
