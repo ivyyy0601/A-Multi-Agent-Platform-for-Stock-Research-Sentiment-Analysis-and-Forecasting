@@ -91,6 +91,21 @@ echo "[ML] Generating cached detail forecasts..." >> "$LOG_FILE"
 "$MAIN_PYTHON" -m backend.ml.daily_forecast >> "$LOG_FILE" 2>&1
 echo "[ML] Detail forecast cache complete." >> "$LOG_FILE"
 
+# Keep the RAG index (Analysis agent search) current. Optional: a failure here
+# must not mark the night as failed.
+RAG_PYTHON="$ROOT/backend_analysis/venv/bin/python"
+if [ -x "$RAG_PYTHON" ]; then
+    echo "[RAG] Refreshing vector index..." >> "$LOG_FILE"
+    "$MAIN_PYTHON" -m backend.automation.status update --run-id "$RUN_ID" --step refresh_rag --message "Refreshing RAG index" >/dev/null
+    if (cd "$ROOT/backend_analysis" && nice -n 15 "$RAG_PYTHON" build_rag.py --collection news --days-back 10 \
+          && nice -n 15 "$RAG_PYTHON" build_rag.py --collection analysis --force \
+          && nice -n 15 "$RAG_PYTHON" build_rag.py --collection reports --force) >> "$LOG_FILE" 2>&1; then
+        echo "[RAG] Index refreshed." >> "$LOG_FILE"
+    else
+        echo "[WARN] RAG refresh failed; index left as it was." >> "$LOG_FILE"
+    fi
+fi
+
 "$MAIN_PYTHON" -m backend.automation.status finish --run-id "$RUN_ID" --message "Models retrained and forecasts cached; ${COLLECT_NOTE}" >/dev/null
 
 echo "=== Done $(date) ===" >> "$LOG_FILE"

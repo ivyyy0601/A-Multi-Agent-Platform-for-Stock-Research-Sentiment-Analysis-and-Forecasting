@@ -19,6 +19,17 @@ _RAG_DIR = os.environ.get(
     "RAG_STORE_PATH",
     os.path.join(os.path.dirname(__file__), "..", "..", "backend_analysis", "data", "rag_store"),
 )
+_EMBEDDER = None  # ONNX MiniLM, loaded once per process (loading costs seconds)
+
+
+def _get_embedder():
+    global _EMBEDDER
+    if _EMBEDDER is None:
+        from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
+        _EMBEDDER = ONNXMiniLM_L6_V2()
+    return _EMBEDDER
+
+
 _NUMERIC_WEIGHT = 0.65
 _SEMANTIC_WEIGHT = 0.35
 
@@ -131,8 +142,6 @@ def _get_semantic_similarities(symbol: str, target_text: str, candidate_dates: l
     if not target_text.strip() or not candidate_dates:
         return {}
     try:
-        from chromadb.utils.embedding_functions import ONNXMiniLM_L6_V2
-
         rag_dir = os.path.abspath(_RAG_DIR)
         if not os.path.exists(rag_dir):
             return {}
@@ -142,7 +151,7 @@ def _get_semantic_similarities(symbol: str, target_text: str, candidate_dates: l
         if not date_texts:
             return {}
 
-        ef = ONNXMiniLM_L6_V2()
+        ef = _get_embedder()
 
         # Embed target + all candidates in one batch
         dates_with_text = [d for d in candidate_dates if d in date_texts and date_texts[d].strip()]

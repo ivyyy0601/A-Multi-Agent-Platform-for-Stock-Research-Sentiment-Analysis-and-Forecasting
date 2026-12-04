@@ -203,7 +203,9 @@ def index_labeled_news(
     client = _get_client()
     col = client.get_or_create_collection("iv_news", embedding_function=_get_ef())
 
-    if col.count() > 0 and not force:
+    # days_back > 0 is an incremental top-up: upsert is idempotent, so recent
+    # news is added (or refreshed) without rebuilding the whole collection.
+    if col.count() > 0 and not force and days_back == 0:
         logger.info("[RAG] iv_news already has %d docs, skipping.", col.count())
         return col.count()
 
