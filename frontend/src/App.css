@@ -2206,6 +2206,42 @@ body {
   color: #ccc;
 }
 
+/* ===== Forecast reliability note ===== */
+.fc-reliability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  margin: -4px 0 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #bbb;
+  border: 1px solid transparent;
+}
+
+.fc-reliability.low {
+  background: rgba(255, 183, 77, 0.08);
+  border-color: rgba(255, 183, 77, 0.3);
+}
+
+.fc-reliability.ok {
+  background: rgba(0, 230, 118, 0.06);
+  border-color: rgba(0, 230, 118, 0.25);
+}
+
+.fc-reliability-badge {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.fc-reliability.low .fc-reliability-badge { color: #ffb74d; }
+.fc-reliability.ok .fc-reliability-badge { color: #00e676; }
+
 /* ===== Forecast Analysis Bullets ===== */
 .fc-analysis {
   margin-bottom: 12px;
